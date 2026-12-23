@@ -22,11 +22,11 @@ Sample prices cover three made-up stocks (ACME, BOLT, CORK), daily, from
 
 Everything is saved in one SQLite file, `portfolio.db` in the current folder.
 Set the `PORTFOLIO_DB` environment variable to put it elsewhere. Type `help`,
-`back` or `exit` at any prompt.
+`back` or `exit` at any prompt that is not a password.
 
 - **Interday** portfolios use bars from a day to a quarter, over any past
   dates. You can change them later.
-- **Intraday** portfolios use bars from a minute to an hour, over the last 60
+- **Intraday** portfolios use bars from a minute to 90 minutes, over the last 60
   days at most (7 at one minute). They are read-only.
 
 ## Test it
@@ -49,8 +49,8 @@ internet.
 | "Created successfully" was printed before the price check, and nothing was saved if that failed | The message comes after saving |
 | A repeated ticker gave the error "name already exists" | Repeats are dropped |
 | Periods such as `max` and `0d` passed the 60-day check, and a new portfolio could end in the future | Both are refused |
-| Any ticker could be added later, even one with no prices | New tickers must have prices |
-| `back` and `exit` were in the help but mostly did nothing | They work at every prompt |
+| Any ticker could be added later, even one with no prices | New tickers, and new dates, must have prices |
+| `back` and `exit` were in the help but mostly did nothing | They work at every prompt that is not a password |
 | Passwords used one round of SHA-256 with a salt | scrypt with a salt per user, compared in constant time |
 | Needed a MySQL server | One SQLite file |
 
@@ -60,7 +60,8 @@ internet.
   stand-in tables only.
 - Moving accounts over from an old MySQL database. There is no tool for it.
 
-`legacy/` holds the earlier versions as they were, still on MySQL.
+`legacy/` holds the earlier versions, still on MySQL. Only the database
+password was taken out.
 `portfolio_refactor_plan.md` is the original plan.
 
 ## Team

@@ -178,6 +178,13 @@ def test_adding_and_removing_stocks(tech):
     assert list(tech.get("tech")["stocks"]) == ["AAA", "BBB"]
 
 
+def test_new_dates_without_prices_are_refused(tech, monkeypatch):
+    monkeypatch.setattr(tech.prices, "known", ())
+    with pytest.raises(pm.PriceError, match="AAA, BBB"):
+        tech.update_dates("tech", date(1950, 1, 2), date(1950, 2, 1))
+    assert tech.get("tech")["start_date"] == START
+
+
 def test_last_stock_can_be_removed(tech, capsys):
     tech.remove_stocks("tech", ["AAA", "BBB"])
     pm.show_portfolio(tech.get("tech"))
@@ -251,14 +258,34 @@ def test_every_yahoo_table_layout_is_read(monkeypatch, columns):
 
 def test_gaps_do_not_become_the_latest_price(monkeypatch):
     table = pd.DataFrame(
-        {("AAA", "Close"): [1.0, 2.0], ("BBB", "Close"): [5.0, None],
-         ("CCC", "Close"): [None, None]},
+        {("AAA", "Open"): [1.0, 1.0], ("AAA", "Close"): [1.0, 2.0],
+         ("BBB", "Open"): [4.0, 4.0], ("BBB", "Close"): [5.0, None],
+         ("CCC", "Open"): [0.0, 1.0], ("CCC", "Close"): [3.0, 0.0]},
         pd.to_datetime(["2025-01-02", "2025-01-03"]))
     fake_yfinance(monkeypatch, table)
     data = pm.YahooPrices().fetch(
         ["AAA", "BBB", "CCC"], "1d", start=START, end=END)
     assert data["BBB"]["Close"].tolist() == [5.0]
     assert "CCC" not in data
+
+
+def test_sample_file_with_gaps_shows_no_infinite_change(tmp_path):
+    path = tmp_path / "prices.csv"
+    path.write_text("Date,Ticker,Open,High,Low,Close,Volume\n"
+                    "2025-01-02,AAA,0,1,1,0,5\n"
+                    "2025-01-03,AAA,1,2,1,2,5\n"
+                    "2025-01-06,AAA,2,2,2,,5\n", encoding="utf-8")
+    data = pm.SamplePrices(path).fetch(["AAA"], "1d", start=START, end=END)
+    assert data["AAA"]["Close"].tolist() == [2.0]
+
+
+@pytest.mark.parametrize("stamp, text", [
+    (pd.Timestamp("2025-03-28"), "2025-03-28"),
+    (pd.Timestamp("2025-03-28 13:30", tz="UTC"), "2025-03-28 13:30 UTC"),
+    (pd.Timestamp("2025-03-28 09:30", tz="America/New_York"),
+     "2025-03-28 09:30 EDT")])
+def test_a_time_is_shown_with_its_zone(stamp, text):
+    assert pm.format_stamp(stamp) == text
 
 
 def test_missing_yfinance_is_explained(monkeypatch):

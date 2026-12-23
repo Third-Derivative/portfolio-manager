@@ -33,7 +33,7 @@ DETAIL_ROWS = 10
 
 SCRYPT_N = 2 ** 14
 SCRYPT_R = 8
-SCRYPT_P = 1
+SCRYPT_P = 5
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (
@@ -237,7 +237,7 @@ class YahooPrices:
     note = "Yahoo Finance, adjusted for splits and dividends"
 
     def fetch(self, tickers, interval, period=None, start=None, end=None):
-        """Return {ticker: table}, with every bar from start to end included."""
+        """Return {ticker: table}, every bar from start to end included."""
         try:
             import yfinance
         except ImportError:
@@ -255,7 +255,8 @@ class YahooPrices:
                 tickers, interval=interval, group_by="ticker",
                 auto_adjust=True, progress=False, **options)
         except Exception as error:
-            raise PriceError(f"Yahoo Finance request failed: {error}") from error
+            raise PriceError(
+                f"Yahoo Finance request failed: {error}") from error
         return split_by_ticker(table, tickers)
 
 
@@ -273,13 +274,13 @@ class SamplePrices:
             raise PriceError("Sample prices exist only for the 1d interval")
         days = self.table["Date"].dt.date
         table = self.table[(days >= start) & (days <= end)]
-        return {ticker: rows.drop(columns="Ticker").set_index("Date")
-                for ticker, rows in table.groupby("Ticker")
-                if ticker in tickers}
+        return drop_unpriced({
+            ticker: rows.drop(columns="Ticker").set_index("Date")
+            for ticker, rows in table.groupby("Ticker") if ticker in tickers})
 
 
 def split_by_ticker(table, tickers):
-    """Turn a yfinance table, one or two header levels, into {ticker: table}."""
+    """Turn a yfinance table, with one or two header levels, into tables."""
     if table is None or table.empty:
         return {}
     if not isinstance(table.columns, pd.MultiIndex):
@@ -289,8 +290,16 @@ def split_by_ticker(table, tickers):
         present = set(table.columns.get_level_values(level))
         parts = {ticker: table.xs(ticker, axis=1, level=level)
                  for ticker in tickers if ticker in present}
-    # A shared index leaves gaps where one stock did not trade.
-    parts = {ticker: part.dropna(subset=["Close"])
+    return drop_unpriced(parts)
+
+
+def drop_unpriced(parts):
+    """Keep only bars with an open and a close above zero.
+
+    A shared index leaves gaps where one stock did not trade, and a price of
+    zero would turn a change into infinity.
+    """
+    parts = {ticker: part[(part["Open"] > 0) & (part["Close"] > 0)]
              for ticker, part in parts.items()}
     return {ticker: part for ticker, part in parts.items() if not part.empty}
 
@@ -435,6 +444,9 @@ class PortfolioManager:
         """Change the date range of an interday portfolio."""
         portfolio = self.get_editable(name)
         validate_date_range(start, end)
+        if portfolio["stocks"]:
+            changed = {**portfolio, "start_date": start, "end_date": end}
+            self.require_prices(changed, list(portfolio["stocks"]))
         with self.database.cursor() as cursor:
             cursor.execute(
                 "UPDATE portfolios SET start_date = ?, end_date = ? "
@@ -455,9 +467,13 @@ def describe_range(portfolio):
 
 
 def format_stamp(stamp):
-    """Show a bar's date, with the time only where it has one."""
+    """Show a bar's date, with time and time zone where it has them.
+
+    Yahoo gives intraday bars in UTC in some versions of yfinance and in New
+    York time in others, so the zone has to be on the screen.
+    """
     if stamp.hour or stamp.minute:
-        return stamp.strftime("%Y-%m-%d %H:%M")
+        return stamp.strftime("%Y-%m-%d %H:%M %Z").rstrip()
     return stamp.strftime("%Y-%m-%d")
 
 
@@ -518,14 +534,14 @@ def show_prices(data, portfolio, note):
 def show_detail(table):
     """Print the last few bars of one ticker."""
     recent = table.tail(DETAIL_ROWS)
-    header = (f"{'Date':<17}{'Open':>10}{'High':>10}{'Low':>10}{'Close':>10}"
+    header = (f"{'Date':<21}{'Open':>10}{'High':>10}{'Low':>10}{'Close':>10}"
               f"{'Volume':>14}{'Open to close':>15}")
     print(f"\nLast {len(recent)} bars:")
     print(header)
     print("-" * len(header))
     for stamp, row in recent.iterrows():
         change = percent_change(row["Open"], row["Close"])
-        print(f"{format_stamp(stamp):<17}{row['Open']:>10,.2f}"
+        print(f"{format_stamp(stamp):<21}{row['Open']:>10,.2f}"
               f"{row['High']:>10,.2f}{row['Low']:>10,.2f}"
               f"{row['Close']:>10,.2f}{row['Volume']:>14,.0f}"
               f"{change:>+14.2f}%")
