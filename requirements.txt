@@ -1,0 +1,5 @@
+pandas>=2.0
+yfinance>=0.2.51
+
+# For the tests
+pytest>=7.0
